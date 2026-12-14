@@ -82,9 +82,12 @@ export class RouteEnforcer {
     run: (options: AgentOptions) => Promise<T>): Promise<T> {
     const active = this.creation.getStore()
     const decision = active?.parentId === parent.id ? { selection: { ...active.selection }, source: active.source } : await this.resolve(parent)
-    const runtime = this.ctx.subagents as unknown as { getProvider?(name: string): { prepareContinuable?: unknown } | undefined }
+    const runtime = this.ctx.subagents as unknown as { getProvider?(name: string): { prepareContinuable?: unknown; continuable?: unknown } | undefined }
     const provider = runtime.getProvider?.(providerName)
-    if (!provider || typeof provider.prepareContinuable !== 'function') throw new RouteBlocked('UNVERIFIABLE_BACKEND', 'This delegation backend cannot guarantee the selected child model')
+    // DSH 0.2.x marks local providers with prepareContinuable(); 0.3.0 removed
+    // it and declares continuable: true on the provider instead.
+    const controllable = provider !== undefined && (typeof provider.prepareContinuable === 'function' || provider.continuable === true)
+    if (!controllable) throw new RouteBlocked('UNVERIFIABLE_BACKEND', 'This delegation backend cannot guarantee the selected child model')
     const supplied = delegationSelection.getStore()
     const candidate = supplied?.parent === parent ? supplied : requested
     const conflict = candidate && (['provider', 'model', 'reasoningEffort'] as const)

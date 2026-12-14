@@ -1,4 +1,5 @@
-import type { ModelCatalog, ModelSelection, SessionId } from '@deepseek-ai/dsh-api-remotes/client';
+import type { ModelSelection, SessionId } from '@deepseek-ai/dsh-api-remotes/client';
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types';
 import type { ModelSelectionConfig } from '../shared.ts';
 import type { LocaleKey } from './locales.ts';
 export interface ModelCatalogAccess {

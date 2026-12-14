@@ -84,10 +84,30 @@ export function installSubagentCatalog(ctx: Context, authority: RouteEnforcer): 
       if (context.agent) {
         // The Agent is the native registry's scope key. Do not register a
         // shadow tool or change its schema, outputs, provider, or restrictions.
-        const schemas = scope.tools.schemas?.(context.agent) ?? [{ name: 'subagent' }]
-        for (const schema of schemas) {
-          const definition = scope.tools.get(schema.name, context.agent)
-          if (definition && isDelegationTool(definition)) adapt(definition)
+        // DSH 0.2.x lists tools per agent through schemas(); 0.3.0 removed
+        // schemas() and exposes the root entries through getAll(agent).
+        const tools = scope.tools as typeof scope.tools & {
+          schemas?: (agent: unknown) => { name: string }[]
+          getAll?: (agent: unknown) => readonly ToolDefinition[]
+        }
+        const candidates: ToolDefinition[] = []
+        if (typeof tools.getAll === 'function') {
+          try {
+            for (const definition of tools.getAll(context.agent)) candidates.push(definition)
+          } catch {
+            // No root registry yet; the direct lookups below still cover the
+            // built-in delegation tools.
+          }
+        }
+        if (candidates.length === 0) {
+          const schemas = tools.schemas?.(context.agent) ?? [{ name: 'subagent' }, { name: 'subagent_fork' }]
+          for (const schema of schemas) {
+            const definition = scope.tools.get(schema.name, context.agent)
+            if (definition) candidates.push(definition)
+          }
+        }
+        for (const definition of candidates) {
+          if (isDelegationTool(definition)) adapt(definition)
         }
         adapt(scope.tools.get('list_subagent_models', context.agent))
       }
@@ -107,9 +127,9 @@ export function installSubagentCatalog(ctx: Context, authority: RouteEnforcer): 
 /** Native delegation's canonical output identifies aliases without matching prose. */
 export function isDelegationTool(definition: ToolDefinition): boolean {
   if (definition.name === 'subagent') return true
-  const schema = definition.output.schema as { properties?: { kind?: { const?: string }; subagentId?: unknown }; oneOf?: { properties?: { kind?: { const?: string } } }[] }
+  const schema = definition.output.schema as { properties?: { kind?: { const?: string }; subagentId?: unknown; name?: unknown }; oneOf?: { properties?: { kind?: { const?: string } } }[] }
   const parameters = definition.parameters as { properties?: Record<string, unknown> }
   return Boolean(parameters.properties?.prompt && parameters.properties?.description
-    && ((schema.properties?.kind?.const === 'activation' && schema.properties.subagentId)
+    && ((schema.properties?.kind?.const === 'activation' && (schema.properties.subagentId || schema.properties.name))
       || schema.oneOf?.some(branch => ['foreground', 'background', 'continuable'].includes(branch.properties?.kind?.const ?? ''))))
 }

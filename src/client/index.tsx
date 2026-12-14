@@ -27,8 +27,6 @@ import {
   type PlanReviewComposerInjected,
 } from './PlanReviewComposer.tsx'
 import { SubagentModelBadge, type SubagentModelBadgeInjected } from './SubagentModelBadge.tsx'
-import {
-} from './SubagentCatalogAction.tsx'
 import { SessionLabelStore } from './session-label-store.ts'
 import type { ModelCatalogAccess } from './ModelPicker.tsx'
 
@@ -76,16 +74,31 @@ export function apply(ctx: Context): void {
     const selection = sessions.list.getSnapshot().projectionsBySession[sessionId]?.values.modelSelection ?? row?.projectionValues?.modelSelection
     return selection?.next ?? selection?.lastUsed ?? mainStore.getSnapshot().value
   }
+  type CatalogResult = { ok: boolean; value?: import('@deepseek-ai/dsh-api-settings-controller/types').ModelCatalog; error?: { message?: string } }
+  interface CatalogRemote {
+    models?: { catalog?: () => Promise<CatalogResult> }
+    session?: { modelCatalog?: () => Promise<CatalogResult> }
+  }
+  const catalogResult = (): Promise<CatalogResult> => {
+    const source = remote as unknown as CatalogRemote
+    // DSH 0.3.0 moved the catalog from session.modelCatalog to models.catalog.
+    // Read the namespace optionally so the same build still runs on 0.2.x.
+    const models = (ctx as unknown as { get?: (name: string) => CatalogRemote['models'] }).get?.('remote.models') ?? source.models
+    if (typeof models?.catalog === 'function') return models.catalog()
+    if (typeof source.session?.modelCatalog === 'function') return source.session.modelCatalog()
+    return Promise.reject(new Error('The model catalog API is unavailable'))
+  }
   let catalogRequest: ReturnType<ModelCatalogAccess['loadCatalog']> | undefined
   let catalogExpires = 0
   const access: ModelCatalogAccess = {
     loadCatalog() {
       if (catalogRequest && Date.now() < catalogExpires) return catalogRequest
       catalogExpires = Date.now() + 15_000
-      catalogRequest = remote.session.modelCatalog().then(result => {
-        if (!result.ok) throw new Error(result.error.message)
+      catalogRequest = catalogResult().then(result => {
+        if (!result.ok) throw new Error(result.error?.message ?? 'Model catalog unavailable')
+        if (result.value === undefined) throw new Error('Model catalog unavailable')
         return result.value
-      }).catch(cause => { catalogRequest = undefined; throw cause })
+      }).catch((cause: unknown) => { catalogRequest = undefined; throw cause })
       return catalogRequest
     },
     currentSelection,

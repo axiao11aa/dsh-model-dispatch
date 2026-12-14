@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import { installPlanModelSwitch, type PlanMainStore } from '../src/plan-model.ts'
 import { PLAN_BOUNDARY_KEY, planBoundaryDefinition } from '../src/plan-boundary.ts'
 import type { Config, ModelSelectionConfig } from '../src/shared.ts'
@@ -19,7 +18,6 @@ function setup(config: Config = { planPlanning: { mode: 'custom', selection: sma
   let boundary = planBoundaryDefinition.init()
   const calls: ModelSelectionConfig[] = []
   let admission: Promise<void> = Promise.resolve()
-  installModelSelection(events, selected as never)
   events.on('agent/pre-step', async (_context, next) => {
     const decision = await next()
     if (decision.kind !== 'reject' && plan.pending !== undefined) { plan.active = plan.pending; plan.pending = undefined; plan.wanted = null }
@@ -57,7 +55,9 @@ function setup(config: Config = { planPlanning: { mode: 'custom', selection: sma
     },
     async request() {
       await events.waterfall('system-prompt/assemble', { variables: {} }, { agent }, async () => ({ variables: {} }))
-      return events.waterfall('agent/request', {}, async () => main)
+      // 0.3.0 captures agent.model.current() before the step and rejects an
+      // agent/request rewrite that disagrees with it.
+      return events.waterfall('agent/request', { agent }, async () => selected.current)
     },
     consume() { projected.lastUsed = selected.current; projected.pending = null },
     async commit() {

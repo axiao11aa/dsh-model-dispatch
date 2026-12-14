@@ -23,12 +23,13 @@ function setup() {
     llm: {
       listProviders: () => [{ id: 'p' }],
       listModels: async () => [{ id: 'default' }, { id: 'a' }, { id: 'b' }],
+      isModelInCatalog: async (_provider: string, model: string) => ['default', 'a', 'b'].includes(model),
       resolveCallConfig: (next: ModelSelectionConfig) => admit(next),
     },
     logger: { warn: vi.fn() },
   }
   const agents = {
-    resolveAgent: async (id: string) => ({ agent: { id } }),
+    resolveAgent: async (id: string) => ({ agent: { id, model: { select: (next: ModelSelectionConfig) => selections.set(id, next) } } }),
     serializeImageAdmission(agent: { id: string }, operation: () => Promise<unknown>) {
       const result = (chains.get(agent.id) ?? Promise.resolve()).then(operation)
       chains.set(agent.id, result.catch(() => {}))

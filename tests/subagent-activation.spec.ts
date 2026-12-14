@@ -1,4 +1,4 @@
-/** Compatibility against the shipped 0.2.1 native delegation tool, not a copy. */
+/** Compatibility against the shipped native delegation tool, not a copy. */
 import { describe, expect, it, vi } from 'vitest'
 import { apply as applyNativeTool } from '@deepseek-ai/dsh-tool-subagent'
 import { installSubagentCatalog, assertCatalogRoute } from '../src/subagent-catalog.ts'
@@ -14,10 +14,10 @@ async function setup() {
   const cleanups: (() => void)[] = []
   const policy = [{ provider: main.provider, model: main.model }]
   const session = { firstLiveSeq: 20, header: { origin: 'user' }, requestHeader: () => ({ config: main }), eventAt() {} }
-  const parent = { id: 'old-session', session, options: main }
+  const parent = { id: 'old-session', session, options: main, model: { current: () => main } }
   let override: ModelSelectionConfig | undefined = step
-  const provider = { name: 'dsh', inheritsParentContext: false, capabilities: { agentOptions: true, depthLimit: true, agentPreset: true }, prepareContinuable() {} }
-  const start = vi.fn(async (spec: unknown) => ({ childId: 'child', spec }))
+  const provider = { name: 'dsh', inheritsParentContext: false, continuable: true, capabilities: { agentOptions: true, depthLimit: true, agentPreset: true }, prepareContinuable() {} }
+  const start = vi.fn(async (spec: unknown) => ({ childId: 'child', name: 'child', spec }))
   const runtime = { startActivation: start, getProvider: () => provider, resolveMaxDepth: () => 2 }
   const llm = { listProviders: () => [{ id: main.provider }, { id: step.provider }],
     listModels: async (provider: string) => [{ id: provider === main.provider ? main.model : step.model }],
@@ -30,12 +30,12 @@ async function setup() {
     sessionProjections: { register() {}, stateOf: () => policy },
     systemPrompt: { section() {}, context() {}, getSectionOrder: () => 0, getContextOrder: () => 0 },
     logger: { warn() {}, info() {} },
-    get(name: string) { return name === 'llm' ? llm : name === 'agentPresets' ? { readDocument: async () => ({ description: 'test preset' }) } : name === 'subagentModelSelection' ? { current: () => ({ enabled: true, allowedModels: policy }) } : undefined },
+    get(name: string) { return name === 'llm' ? llm : name === 'agentPresets' ? { readDocument: async () => ({ description: 'test preset' }) } : name === 'subagentModelSelection' ? { allowedRoutes: () => policy, defaultRoute: () => undefined } : undefined },
     on(name: string, fn: any) { hooks.set(name, fn) },
     inject(_deps: unknown, apply: (ctx: unknown) => void) { apply(scope) },
     effect(install: () => () => void) { const dispose = install(); cleanups.push(dispose); return dispose },
   }
-  await applyNativeTool(scope as never, { provider: 'dsh', maxDepth: 2, modelSelectionSettings: true, allowedAgentPresets: ['standard', 'research'] } as never, session as never)
+  await applyNativeTool(scope as never, { provider: 'dsh', maxDepth: 2, modelSelection: true, modelDiscovery: true, allowedAgentPresets: ['standard', 'research'] } as never, session as never)
   const args = { description: 'route test', prompt: 'Reply OK', provider: step.provider, model: step.model, reasoning_effort: step.reasoningEffort, cwd: './child-dir', agent_preset: 'research' }
   const exec = { agent: parent, signal: new AbortController().signal }
   return { scope, parent, runtime, start, policy, args, exec,
@@ -50,14 +50,14 @@ async function setup() {
     dispose() { for (const cleanup of cleanups.reverse()) cleanup() },
   }
 }
-describe('DSH 0.2.1 native managed activations', () => {
+describe('native managed activations', () => {
   it('routes the user selection despite native tool choices and old durable policy, preserving cwd/preset/delivery/signal', async () => {
     const h = await setup()
-    await expect(h.call(h.args)).rejects.toThrow('not allowed for this Session')
+    await expect(h.call(h.args)).rejects.toThrow('is not allowed by the current subagent model selection setting')
     await h.install(); const result = await h.call(h.args)
-    expect(result).toEqual({ kind: 'activation', subagentId: 'child' })
+    expect(result).toEqual({ kind: 'activation', name: 'child' })
     expect(h.start).toHaveBeenCalledExactlyOnceWith({ provider: 'dsh', label: h.args.description, delivery: 'parent', signal: h.exec.signal,
-      request: { parent: h.parent, cwd: h.args.cwd, agentPreset: 'research', maxDepth: 2, prompt: [{ type: 'text', text: h.args.prompt }], agentOptions: step } })
+      parent: h.parent, agentPreset: 'research', maxDepth: 2, prompt: [{ type: 'text', text: h.args.prompt }], agentOptions: step })
     expect(h.policy).toEqual([{ provider: main.provider, model: main.model }])
     expect(h.runtime).not.toHaveProperty('start'); expect(h.runtime).not.toHaveProperty('startContinuable')
     h.dispose(); expect(h.runtime.startActivation).toBe(h.start)
@@ -66,9 +66,9 @@ describe('DSH 0.2.1 native managed activations', () => {
     const h = await setup(); await h.install()
     const args = { description: 'default route', prompt: 'OK' }
     await h.call(args)
-    expect(h.start.mock.calls[0]?.[0]).toMatchObject({ request: { agentOptions: step } })
+    expect(h.start.mock.calls[0]?.[0]).toMatchObject({ agentOptions: step })
     h.setOverride(undefined); await h.call(args)
-    expect(h.start.mock.calls[1]?.[0]).toMatchObject({ request: { agentOptions: main } })
+    expect(h.start.mock.calls[1]?.[0]).toMatchObject({ agentOptions: main })
   })
   it('preserves the native preset restriction and validates invalid efforts before activation', async () => {
     const h = await setup(); await h.install()
@@ -79,13 +79,13 @@ describe('DSH 0.2.1 native managed activations', () => {
   it('ignores conflicting native tool fields without weakening native validation', async () => {
     const h = await setup(); await h.install()
     await h.call({ ...h.args, provider: main.provider, model: main.model, reasoning_effort: 'invalid' })
-    expect(h.start.mock.calls[0]?.[0]).toMatchObject({ request: { agentOptions: step } })
+    expect(h.start.mock.calls[0]?.[0]).toMatchObject({ agentOptions: step })
   })
   it('preserves reserved child identity, output contract and custom delivery for non-tool callers', async () => {
     const h = await setup(); await h.install()
     const spec = { provider: 'dsh', childId: 'reserved-child', label: 'structured', delivery: 'caller', signal: h.exec.signal,
-      request: { parent: h.parent, cwd: '/test', outputSchema: { type: 'object' }, maxDepth: 1 } }
+      parent: h.parent, cwd: '/test', outputSchema: { type: 'object' }, maxDepth: 1 }
     await (h.runtime.startActivation as (spec: unknown) => Promise<unknown>)(spec)
-    expect(h.start).toHaveBeenCalledWith({ ...spec, request: { ...spec.request, agentOptions: step } })
+    expect(h.start).toHaveBeenCalledWith({ ...spec, agentOptions: step })
   })
 })
