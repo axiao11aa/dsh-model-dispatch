@@ -30,6 +30,11 @@ describe('authenticated human route confirmation', () => {
     expect(h.authority.status).not.toHaveBeenCalled(); expect(h.authority.confirm).not.toHaveBeenCalled()
     expect(ownerGate({ get: () => undefined } as never)({} as never)).toBe(503)
   })
+  it('trusts an owner Peer already admitted by the 0.3.0 web server without re-admitting it', () => {
+    const ctx = { get: () => { throw new Error('must not re-admit a WebRoute request') } }
+    expect(ownerGate(ctx as never)({} as never, { principal: { kind: 'owner' } })).toBeUndefined()
+    expect(ownerGate(ctx as never)({} as never, { principal: { kind: 'agent' } })).toBe(403)
+  })
   it('accepts only valid UI confirmation data and delegates ownership checking to the authority', async () => {
     const h = setup(); const body = { parentId: 'parent', childId: 'child', selection: { provider: 'glm', model: 'flash' } }
     expect((await h.call(ROUTE_CONFIRM_PATH, 'POST', body)).status).toBe(200)

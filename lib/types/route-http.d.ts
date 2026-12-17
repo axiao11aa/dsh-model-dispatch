@@ -2,6 +2,11 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { IncomingMessage } from 'node:http';
 import { RouteEnforcer } from './route-enforcer.ts';
-export type HttpGate = (req: IncomingMessage) => number | undefined;
+export interface HttpPeer {
+    principal?: {
+        kind?: string;
+    };
+}
+export type HttpGate = (req: IncomingMessage, peer?: HttpPeer) => number | undefined;
 export declare function ownerGate(ctx: Context): HttpGate;
 export declare function installRouteHttp(ctx: Context, authority: RouteEnforcer): void;

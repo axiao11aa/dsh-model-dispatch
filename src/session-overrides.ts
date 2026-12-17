@@ -16,7 +16,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { SESSION_OVERRIDES_ROUTE } from './label.ts'
 import type { ModelSelectionConfig } from './shared.ts'
 import type { RouteValidator } from './model-route.ts'
-import type { HttpGate } from './route-http.ts'
+import type { HttpGate, HttpPeer } from './route-http.ts'
 
 export { SESSION_OVERRIDES_ROUTE }
 
@@ -101,7 +101,7 @@ interface WebRouteHost {
   register(route: {
     kind: 'exact' | 'prefix'
     path: string
-    handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: HttpPeer) => void | Promise<void>
   }): () => void
 }
 
@@ -137,8 +137,8 @@ export function installSessionOverridesHttp(ctx: Context, store: SessionOverride
     ctx.effect(() => web.register({
       kind: 'exact',
       path: SESSION_OVERRIDES_ROUTE,
-      handler: async (req: IncomingMessage, res: ServerResponse) => {
-        const denied = gate?.(req)
+      handler: async (req: IncomingMessage, res: ServerResponse, peer?: HttpPeer) => {
+        const denied = gate?.(req, peer)
         if (denied) { json(res, denied, { ok: false, error: { message: 'Owner authentication required' } }); return }
         if (req.method === 'GET') {
           try {

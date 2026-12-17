@@ -4,9 +4,17 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { ROUTE_CONFIRM_PATH, ROUTE_STATUS_PATH } from './route-contract.ts'
 import { RouteEnforcer } from './route-enforcer.ts'
 import { validSelection } from './route-locks.ts'
-export type HttpGate = (req: IncomingMessage) => number | undefined
+export interface HttpPeer {
+  principal?: { kind?: string }
+}
+export type HttpGate = (req: IncomingMessage, peer?: HttpPeer) => number | undefined
 export function ownerGate(ctx: Context): HttpGate {
-  return req => {
+  return (req, peer) => {
+    // DSH 0.3.0 authenticates a WebRoute before calling its handler and passes
+    // the admitted Peer as the third argument. Do not authenticate the same
+    // request a second time: Connection's 0.3.0 token carriers are per request
+    // and re-admission is not the route's job.
+    if (peer !== undefined) return peer.principal?.kind === 'owner' ? undefined : 403
     const connection = ctx.get('connection') as { operator?: unknown; admit(req: IncomingMessage): { rejection?: number; peer?: { principal?: { kind: string } } } } | undefined
     if (!connection || typeof connection.admit !== 'function') return 503
     const admission = connection.admit(req)
@@ -32,16 +40,20 @@ async function body(req: IncomingMessage): Promise<unknown> {
 export function installRouteHttp(ctx: Context, authority: RouteEnforcer): void {
   ctx.inject(['webServer'], scope => {
     const gate = ownerGate(ctx)
-    scope.effect(() => scope.webServer.register({ kind: 'exact', path: ROUTE_STATUS_PATH, handler: async (req, res) => {
-      const denied = gate(req); if (denied) { json(res, denied, { ok: false }); return }
-      if (req.method !== 'GET') { json(res, 405, { ok: false }); return }
-      const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('sessionId') ?? ''
-      json(res, 200, { ok: true, value: await authority.status(id) })
-    } }), 'model-switch: protected route status')
-    scope.effect(() => scope.webServer.register({ kind: 'exact', path: ROUTE_CONFIRM_PATH, handler: async (req, res) => {
-      const denied = gate(req); if (denied) { json(res, denied, { ok: false }); return }
-      if (req.method !== 'POST') { json(res, 405, { ok: false }); return }
+    scope.effect(() => scope.webServer.register({ kind: 'exact', path: ROUTE_STATUS_PATH, handler: async (req, res, peer) => {
       try {
+        const denied = gate(req, peer); if (denied) { json(res, denied, { ok: false }); return }
+        if (req.method !== 'GET') { json(res, 405, { ok: false }); return }
+        const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('sessionId') ?? ''
+        json(res, 200, { ok: true, value: await authority.status(id) })
+      } catch (cause) {
+        json(res, 500, { ok: false, error: { message: cause instanceof Error ? cause.message : String(cause) } })
+      }
+    } }), 'model-switch: protected route status')
+    scope.effect(() => scope.webServer.register({ kind: 'exact', path: ROUTE_CONFIRM_PATH, handler: async (req, res, peer) => {
+      try {
+        const denied = gate(req, peer); if (denied) { json(res, denied, { ok: false }); return }
+        if (req.method !== 'POST') { json(res, 405, { ok: false }); return }
         const data = await body(req) as { parentId?: unknown; childId?: unknown; selection?: unknown }
         if (!data || typeof data.parentId !== 'string' || typeof data.childId !== 'string' || !validSelection(data.selection)) throw new Error('Parent, child and a valid model selection are required')
         await authority.confirm(data.parentId, data.childId, data.selection)
